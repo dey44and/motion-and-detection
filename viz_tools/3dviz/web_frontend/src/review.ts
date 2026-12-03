@@ -4,7 +4,7 @@ import { rgbHex } from './viewer';
 export const predictionSources = `
   <form id="detection-source" class="attachment-form">
     <label class="field-label" for="prediction-path">Detection export</label>
-    <div class="input-wrap"><input id="prediction-path" autocomplete="off" spellcheck="false" placeholder="/path/to/results.json or .pkl" required></div>
+    <div class="input-wrap"><input id="prediction-path" autocomplete="off" spellcheck="false" placeholder="/path/to/detection export" required></div>
     <div class="attachment-actions">
       <select id="prediction-format" aria-label="Detection export format"><option value="auto">Detect format</option></select>
       <button class="button secondary" type="submit">Attach</button><button id="detach-predictions" class="button quiet" type="button" disabled>Detach</button>
@@ -13,9 +13,9 @@ export const predictionSources = `
   </form>
   <form id="segmentation-source" class="attachment-form">
     <label class="field-label" for="segmentation-path">LiDAR segmentation export</label>
-    <div class="input-wrap"><input id="segmentation-path" autocomplete="off" spellcheck="false" placeholder="/path/to/labels or .pkl" required></div>
+    <div class="input-wrap"><input id="segmentation-path" autocomplete="off" spellcheck="false" placeholder="/path/to/segmentation export" required></div>
     <div class="attachment-actions">
-      <select id="segmentation-format" aria-label="LiDAR segmentation export format"><option value="auto">Detect format</option><option value="official">nuScenes lidarseg</option><option value="sonata">Sonata export</option></select>
+      <select id="segmentation-format" aria-label="LiDAR segmentation export format"><option value="auto">Detect format</option></select>
       <button class="button secondary" type="submit">Attach</button><button id="detach-segmentation" class="button quiet" type="button" disabled>Detach</button>
     </div>
   </form>`;
@@ -62,13 +62,17 @@ export const segmentationPanel = `
     <p id="segmentation-status" class="review-status" role="status"></p>
     <p id="segmentation-run" class="hint" hidden></p>
     <div id="semantic-legend" hidden>
-      <div class="semantic-heading"><strong>nuScenes evaluation classes</strong><span>Points</span></div>
+      <div class="semantic-heading"><strong>Semantic classes</strong><span>Points</span></div>
       <div id="semantic-classes" class="classes" aria-label="Visible semantic classes"></div>
     </div>
   </div>`;
 
 const modeLabels: Record<string, string> = {pre_nms: 'Pre-NMS', post_nms: 'Post-NMS', unknown: 'Stage unknown'};
-const formatLabels = new Map([['auto', 'Detect format'], ['nuscenes_json', 'nuScenes JSON'], ['pcdet_pickle', 'OpenPCDet pickle']]);
+const formatLabels = new Map([
+  ['auto', 'Detect format'], ['nuscenes_json', 'nuScenes JSON'], ['pcdet_pickle', 'OpenPCDet pickle'],
+  ['argoverse_feather', 'Argoverse 2 Feather'], ['official', 'nuScenes lidarseg'], ['sonata', 'Sonata export'],
+  ['argoverse', 'Argoverse 2 labels manifest'],
+]);
 const filterFields = {
   min_distance: 'min-distance', max_distance: 'max-box-distance', min_height: 'min-height', max_height: 'max-height',
   pre_nms_limit: 'candidate-limit', max_detections: 'output-limit', nms_iou_threshold: 'nms-iou',
@@ -103,6 +107,7 @@ export function wireReviewControls(actions: ReviewActions) {
   const hidden = new Set<number>();
   const score = field('confidence');
   const predictionFormat = el<HTMLSelectElement>('prediction-format');
+  const segmentationFormat = el<HTMLSelectElement>('segmentation-format');
   const filterForm = el<HTMLFormElement>('detection-filters');
 
   function showScore() {
@@ -177,10 +182,14 @@ export function wireReviewControls(actions: ReviewActions) {
     renderAvailability();
   }
   function renderSegmentation(next?: SegmentationState, failure = '') {
-    if (segmentation?.path !== next?.path) {
-      field('segmentation-path').value = next?.path ?? '';
-      el<HTMLSelectElement>('segmentation-format').value = next?.format === 'official' || next?.format === 'sonata' ? next.format : 'auto';
+    const sourceChanged = segmentation?.path !== next?.path || segmentation?.format !== next?.format;
+    if (sourceChanged) field('segmentation-path').value = next?.path ?? '';
+    const formats = [...new Set(['auto', ...(next?.formats ?? (next?.available ? ['official', 'sonata'] : []))])];
+    const selected = sourceChanged ? next?.format : segmentationFormat.value;
+    if (Array.from(segmentationFormat.options, option => option.value).join('|') !== formats.join('|')) {
+      segmentationFormat.replaceChildren(...formats.map(value => new Option(formatLabels.get(value) ?? value, value)));
     }
+    segmentationFormat.value = selected && formats.includes(selected) ? selected : 'auto';
     segmentation = next;
     for (const [id, mode] of [['labels-ground-truth', 'ground_truth'], ['labels-prediction', 'prediction']]) {
       el(id).setAttribute('aria-pressed', String(mode === next?.mode));
@@ -234,7 +243,7 @@ export function wireReviewControls(actions: ReviewActions) {
   el('segmentation-source').addEventListener('submit', event => {
     event.preventDefault();
     const path = field('segmentation-path').value.trim();
-    if (path) void actions.run({op: 'segmentation', segmentation_mode: 'prediction', segmentation_path: path, segmentation_format: el<HTMLSelectElement>('segmentation-format').value as SegmentationFormat});
+    if (path) void actions.run({op: 'segmentation', segmentation_mode: 'prediction', segmentation_path: path, segmentation_format: segmentationFormat.value as SegmentationFormat});
   });
   el('detach-segmentation').addEventListener('click', () => void actions.run({op: 'segmentation', segmentation_path: ''}));
   const chooseMode = (segmentation_mode: SegmentationMode) => void actions.run({op: 'segmentation', segmentation_mode});

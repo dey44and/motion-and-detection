@@ -39,7 +39,7 @@ class JobRequest(BaseModel):
     filters: dict | None = None
     segmentation_mode: Literal["off", "ground_truth", "prediction"] | None = None
     segmentation_path: Annotated[StrictStr, Field(max_length=8192)] | None = None
-    segmentation_format: Literal["auto", "official", "sonata"] | None = None
+    segmentation_format: Literal["auto", "official", "sonata", "argoverse"] | None = None
     camera_points: StrictBool | None = None
 
 

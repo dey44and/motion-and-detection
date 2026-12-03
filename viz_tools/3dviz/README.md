@@ -1,7 +1,7 @@
 # ☁️ 3dviz
 
 Inspect autonomous-driving point clouds, 3D ground truth, predicted detections,
-camera images, projected overlays, and nuScenes LiDAR segmentation in one
+camera images, projected overlays, and LiDAR segmentation in one
 local browser workspace.
 
 Dataset reading belongs to [`visual-utils`](../../visual_utils/README.md).
@@ -57,18 +57,58 @@ The Python package bundles JavaScript, styles, and Source Sans Pro for offline
 use. The server runs without a display and independently of OpenPCDet, CUDA,
 TensorFlow, and dataset SDKs.
 
+### Argoverse 2 Sensor
+
+From the repository root, install Feather support and open the validation split.
+
+```bash
+python -m pip install -e './visual_utils[argoverse]' -e './viz_tools/3dviz'
+3dviz --dataset argoverse --root /datasets/av2/sensor --split val
+```
+
+Select **Camera RGB** to color compatible LiDAR points and open the calibrated
+camera previews for images and overlays. The **Detection** tab shows native
+cuboids. Attach an AV2 detection `.feather` export in **Sources** or with
+`--predictions` to review predictions against those cuboids.
+
+AV2 Sensor supplies cuboids. Pointwise semantic segmentation uses an external
+manifest that binds labels to the original LiDAR row order. Add the manifest to
+`source_paths.lidarseg` in `--dataset-config` for ground truth, or attach a
+manifest as a segmentation prediction source. Frame keys include the log ID
+and exact integer LiDAR timestamp.
+
+```json
+{
+  "format": "argoverse_lidarseg",
+  "schema_version": 1,
+  "point_order": "original_lidar_scan",
+  "classes": [
+    {"id": 0, "name": "unlabeled", "color": [111, 120, 129]},
+    {"id": 1, "name": "road", "color": [30, 150, 180]}
+  ],
+  "frames": {
+    "argoverse:<log_id>:<timestamp_ns>": "labels/sweep.bin"
+  }
+}
+```
+
+In this example, `labels/sweep.bin` is relative to the manifest and contains one
+unsigned byte class ID per point. A one-dimensional integer `.npy` file also
+works. Class IDs start at zero and follow the order of the class table. Colors
+use RGB values from 0 to 255.
+
 ### Detection and LiDAR segmentation
 
-In **Sources**, attach a nuScenes results JSON or OpenPCDet NumPy pickle as the
-detection export. You can also attach one at launch:
+In **Sources**, attach an AV2 Feather file, a nuScenes results JSON, or an
+OpenPCDet NumPy pickle as the detection export. You can also attach one at launch:
 
 ```bash
 3dviz --dataset nuscenes --root /datasets/nuscenes --version v1.0-trainval \
   --split val --predictions /results/result.pkl
 ```
 
-`--prediction-format` overrides extension-based detection with `nuscenes_json`,
-`pcdet_pickle`, or a registered format. `--cache-dir` sets the directory for
+`--prediction-format` overrides extension-based detection with `argoverse_feather`,
+`nuscenes_json`, `pcdet_pickle`, or a registered format. `--cache-dir` sets the directory for
 indexed detection exports. The default continues to use existing caches in
 `$XDG_CACHE_HOME/3ddetviz/predictions` or `~/.cache/3ddetviz/predictions`.
 

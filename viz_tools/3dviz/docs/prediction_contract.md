@@ -15,6 +15,11 @@ suffix. Match export IDs to the dataset frame IDs. An absent frame represents
 unknown coverage, and a frame with zero detections represents a covered frame
 with an empty result.
 
+- **Argoverse 2 detections Feather** groups rows by `log_id` and integer `timestamp_ns`.
+  It reads `tx_m`, `ty_m`, `tz_m`, `length_m`, `width_m`, `height_m`, `qw`, `qx`,
+  `qy`, `qz`, `category`, and `score`. Cuboids use the sweep's ego-vehicle reference
+  coordinates. The join key is `argoverse:<log_id>:<timestamp_ns>`, and a sweep with
+  no rows has unknown prediction coverage.
 - **nuScenes results JSON** supplies a top-level `results` mapping by sample ID.
   Each detection includes `sample_token`, world `translation`, `size` in width,
   length, height order, WXYZ `rotation`, `detection_name` and `detection_score`.
@@ -30,7 +35,8 @@ with an empty result.
 
 Declare the export stage as `pre_nms` or `post_nms` in embedded `detviz` metadata
 or an adjacent `result.pkl.detviz.json` sidecar. An export without a declaration
-has an unknown stage. Use `world` for nuScenes JSON and `lidar` for OpenPCDet.
+has an unknown stage. Use `world` for nuScenes JSON and `lidar` for reference
+coordinates in OpenPCDet and Argoverse Feather.
 
 ```json
 {"name": "Model proposals", "stage": "pre_nms", "coordinate_frame": "lidar"}

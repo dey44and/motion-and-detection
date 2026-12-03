@@ -21,6 +21,7 @@ from ..errors import (
     DataUnavailableError, DatasetConfigurationError, DatasetError, DatasetIOError,
     DatasetValidationError, UnknownIdentifierError,
 )
+from .lidarseg import EVALUATION_CLASSES
 from .reader import (
     CAMERA_CHANNELS, DETECTION_CLASSES, NuScenesReader, _CATEGORY_TO_DETECTION,
 )
@@ -204,6 +205,10 @@ class NuScenesLoader(DatasetLoader):
 
     def _lidar_scan_token(self, frame_id: str) -> str:
         return self._call(self._reader_for(Modality.POINT_CLOUD).lidar_scan_token, frame_id)
+
+    @property
+    def lidarseg_classes(self):
+        return EVALUATION_CLASSES
 
     def _load_lidarseg_ground_truth(self, frame: PointCloudFrame) -> LidarSegmentation:
         return self._call(self._reader_for(Modality.POINT_CLOUD).load_lidarseg_ground_truth, frame)

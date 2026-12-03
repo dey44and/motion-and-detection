@@ -1,5 +1,6 @@
 import './camera-review.css';
 import { cameraImageUrl, fetchCameraPoints } from './api';
+import { orderedCameras } from './camera';
 import type { Bootstrap, CameraBox, CameraObservationView, CameraReviewState, FramePacket, Scheme, SemanticClass, Vec3 } from './types';
 import { rgbHex } from './viewer';
 import type { ClassStyle } from './viewer';
@@ -28,32 +29,9 @@ interface CameraTile {
   imageReady: boolean;
 }
 
-const cameraSlots = new Map([
-  ['front_left', 0], ['front', 1], ['front_right', 2],
-  ['rear_right', 3], ['rear', 4], ['rear_left', 5],
-  ['back_right', 3], ['back', 4], ['back_left', 5], ['side_left', 3], ['side_right', 5],
-]);
 const schemeNames: Record<Scheme, string> = {
   gray: 'Gray', viridis: 'Viridis', concerto: 'Concerto', rgb: 'Camera RGB', semantic: 'Semantic class',
 };
-
-function orderedCameras(views: CameraObservationView[]) {
-  const rolesKnown = views.length > 1 && views.some(view => view.role && cameraSlots.has(view.role));
-  const columns = rolesKnown ? 3 : Math.max(1, Math.min(views.length, 3));
-  const occupied = new Set<number>();
-  const order = views.map(view => {
-    const preferred = rolesKnown && view.role ? cameraSlots.get(view.role) : undefined;
-    if (preferred === undefined || occupied.has(preferred)) return {view, slot: -1};
-    occupied.add(preferred);
-    return {view, slot: preferred};
-  });
-  let slot = 0;
-  for (const item of order) if (item.slot < 0) {
-    while (occupied.has(slot)) slot++;
-    item.slot = slot++;
-  }
-  return {columns, items: order.sort((a, b) => a.slot - b.slot)};
-}
 
 function cssColor(color: number[]): string {return rgbHex(color as Vec3);}
 function pointColors(options: CameraReviewOptions, scheme: Scheme): (row: number) => string | null {

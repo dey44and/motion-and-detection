@@ -15,11 +15,20 @@ from visual_utils import (
     Capability, DataUnavailableError, DatasetError, DatasetLoader, DatasetValidationError, PointCloudFrame,
 )
 from visual_utils.numpy_pickle import RestrictedNumpyUnpickler
-from visual_utils.nuscenes.lidarseg import EVALUATION_CLASSES, read_label_file, validate_labels
+from visual_utils.nuscenes.lidarseg import EVALUATION_CLASSES
+from visual_utils.segmentation import read_label_file, validate_labels
 
 
 _LABEL_SUFFIX = "_lidarseg.bin"
 _PICKLE_SUFFIXES = {".pkl", ".pickle"}
+
+
+def _is_argoverse(dataset_id: str | None) -> bool:
+    return dataset_id is not None and dataset_id.partition(":")[0] == "argoverse"
+
+
+def segmentation_formats(dataset_id: str) -> tuple[str, ...]:
+    return ("argoverse",) if _is_argoverse(dataset_id) else ("official", "sonata")
 
 
 @dataclass(frozen=True)
@@ -37,6 +46,7 @@ class PredictionRun:
     split: str | None
     _scan_entries: Mapping[str, Path | str | _SonataFrame] = field(repr=False)
     _scans_by_sample: Mapping[str, str] = field(repr=False)
+    classes: tuple = EVALUATION_CLASSES
 
     def public(self) -> dict:
         return {
@@ -51,7 +61,11 @@ class PredictionRun:
             )
         entry = self._scan_entries.get(scan_token)
         if entry is None:
-            raise DataUnavailableError(f"This run has no prediction for LIDAR_TOP scan {scan_token}.")
+            raise DataUnavailableError(f"This run has no prediction for LiDAR scan {scan_token}.")
+        if self.format == "argoverse":
+            from visual_utils.argoverse.lidarseg import read_labels
+
+            return read_labels(entry, point_count, len(self.classes))
         if isinstance(entry, _SonataFrame):
             if entry.sample_token != sample_token:
                 raise DatasetValidationError(
@@ -70,7 +84,7 @@ class PredictionRun:
                 raise DatasetValidationError(f"Cannot read prediction for LIDAR_TOP scan {scan_token}: {error}") from error
         return validate_labels(
             values, point_count, context=f"Prediction for scan {scan_token}",
-            minimum=minimum, maximum=len(EVALUATION_CLASSES) - 1,
+            minimum=minimum, maximum=len(self.classes) - 1,
         )
 
 
@@ -156,14 +170,36 @@ def _official_run(path: Path, release: str | None) -> PredictionRun:
     return PredictionRun(path, "official", path.stem, release, split, MappingProxyType(entries), MappingProxyType({}))
 
 
-def load_prediction_run(path: str | Path, *, release: str | None = None, format: str = "auto") -> PredictionRun:
+def _argoverse_run(path: Path, release: str | None) -> PredictionRun:
+    from visual_utils.argoverse.lidarseg import LidarSegmentationSource
+
+    source = LidarSegmentationSource(path)
+    if source.release and release and source.release != release:
+        raise DatasetValidationError(
+            f"Manifest targets Argoverse 2 {source.release}; the connected dataset is {release}."
+        )
+    return PredictionRun(
+        path, "argoverse", source.name, source.release or release, source.split,
+        source.frames, MappingProxyType({}), source.classes,
+    )
+
+
+def load_prediction_run(path: str | Path, *, release: str | None = None, format: str = "auto",
+                        dataset_id: str | None = None) -> PredictionRun:
     source = Path(path).expanduser().resolve()
     if format == "auto":
-        format = "sonata" if source.suffix.lower() in _PICKLE_SUFFIXES else "official"
+        if _is_argoverse(dataset_id) or (dataset_id is None and source.suffix.lower() == ".json"):
+            format = "argoverse"
+        else:
+            format = "sonata" if source.suffix.lower() in _PICKLE_SUFFIXES else "official"
+    if dataset_id is not None and format not in segmentation_formats(dataset_id):
+        raise DatasetValidationError(f"LiDAR segmentation format {format!r} is unavailable for {dataset_id}.")
     if format == "sonata":
         return _sonata_run(source, release)
     if format == "official":
         return _official_run(source, release)
+    if format == "argoverse":
+        return _argoverse_run(source, release)
     raise DatasetValidationError(f"Unknown LiDAR segmentation prediction format {format!r}.")
 
 
@@ -175,15 +211,16 @@ class FrameSegmentation:
     reason: str | None = None
     labels: np.ndarray | None = None
     native_labels: np.ndarray | None = None
+    classes: tuple = EVALUATION_CLASSES
 
     def public(self) -> dict:
-        counts = None if self.labels is None else np.bincount(self.labels, minlength=len(EVALUATION_CLASSES))
+        counts = None if self.labels is None else np.bincount(self.labels, minlength=len(self.classes))
         return {
             "source": self.source, "status": self.status, "reason": self.reason, "scan_token": self.scan_token,
             "classes": [
                 {"id": index, "name": name, "color": [component / 255 for component in color],
                  "count": 0 if counts is None else int(counts[index])}
-                for index, (name, color) in enumerate(EVALUATION_CLASSES)
+                for index, (name, color) in enumerate(self.classes)
             ],
         }
 
@@ -193,27 +230,34 @@ def frame_segmentation(
 ) -> FrameSegmentation:
     if source not in {"off", "ground_truth", "prediction"}:
         raise ValueError(f"Unknown LiDAR segmentation source {source!r}.")
+    dataset_id = getattr(loader.metadata, "dataset_id", None)
+    classes = getattr(loader, "lidarseg_classes", ())
+    if source == "prediction" and run is not None:
+        classes = run.classes
+    elif not classes and not _is_argoverse(dataset_id):
+        classes = EVALUATION_CLASSES
     if source == "off":
-        return FrameSegmentation(source, "off")
+        return FrameSegmentation(source, "off", classes=classes)
     if Capability.LIDAR_SEGMENTATION not in loader.metadata.capabilities:
-        return FrameSegmentation(source, "unsupported", reason="This dataset does not provide LiDAR segmentation.")
+        return FrameSegmentation(source, "unsupported", reason="This dataset does not provide LiDAR segmentation.", classes=classes)
     scan_token = None
     try:
         scan_token = loader.lidar_scan_token(frame.info.frame_id)
         if source == "ground_truth":
             segmentation = loader.load_lidarseg_ground_truth(frame)
             if segmentation.scan_token != scan_token:
-                raise DatasetValidationError(f"Ground-truth labels refer to a different LIDAR_TOP scan than {scan_token}.")
+                raise DatasetValidationError(f"Ground-truth labels refer to a different LiDAR scan than {scan_token}.")
             labels = validate_labels(
                 segmentation.labels, len(frame.points), context=f"Ground truth for scan {scan_token}",
-                maximum=len(EVALUATION_CLASSES) - 1,
+                maximum=len(classes) - 1,
             )
-            return FrameSegmentation(source, "ready", scan_token, labels=labels, native_labels=segmentation.native_labels)
+            return FrameSegmentation(source, "ready", scan_token, labels=labels,
+                                     native_labels=segmentation.native_labels, classes=classes)
         if run is None:
             raise DataUnavailableError("Attach a LiDAR segmentation prediction run in Sources.")
         labels = run.labels_for(frame.info.frame_id, scan_token, len(frame.points))
-        return FrameSegmentation(source, "ready", scan_token, labels=labels)
+        return FrameSegmentation(source, "ready", scan_token, labels=labels, classes=classes)
     except DataUnavailableError as error:
-        return FrameSegmentation(source, "missing", scan_token, str(error))
+        return FrameSegmentation(source, "missing", scan_token, str(error), classes=classes)
     except (DatasetError, ValueError, TypeError) as error:
-        return FrameSegmentation(source, "invalid", scan_token, str(error))
+        return FrameSegmentation(source, "invalid", scan_token, str(error), classes=classes)

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "visual-utils"
 version = "0.3.0"
-description = "GUI-independent nuScenes and Waymo readers, calibration, timing and projection"
+description = "GUI-independent Argoverse 2, nuScenes and Waymo readers, calibration, timing and projection"
 readme = "README.md"
 requires-python = ">=3.10,<3.13"
 dependencies = [
@@ -17,6 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+argoverse = ["pyarrow>=12"]
 dev = ["pytest>=7,<9"]
 
 [tool.setuptools]

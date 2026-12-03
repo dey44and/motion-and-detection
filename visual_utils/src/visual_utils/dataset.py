@@ -75,6 +75,11 @@ class DatasetLoader(ABC):
     def _lidar_scan_token(self, frame_id: str) -> str:
         raise UnsupportedCapabilityError("This dataset does not expose LiDAR scan tokens.")
 
+    @property
+    def lidarseg_classes(self) -> tuple[tuple[str, tuple[int, int, int]], ...]:
+        """Ordered names and byte RGB colors for ground-truth segmentation IDs."""
+        return ()
+
     def load_lidarseg_ground_truth(self, frame: PointCloudFrame) -> LidarSegmentation:
         """Load ground-truth labels aligned with this loader's baseline cloud."""
         self._require(Capability.LIDAR_SEGMENTATION)

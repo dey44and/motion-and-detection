@@ -1,5 +1,6 @@
 """Row identity and label validation for browser prediction overlays."""
 
+import json
 import pickle
 from dataclasses import replace
 import time
@@ -85,7 +86,8 @@ def test_official_submission_uses_sample_data_token_and_validates_ids(tmp_path, 
     assert invalid.status == "invalid" and invalid.labels is None
 
 
-def test_label_endpoint_rejects_old_overlay_and_frame_requests(tmp_path):
+@pytest.mark.parametrize("argoverse", [False, True])
+def test_label_endpoint_rejects_old_overlay_and_frame_requests(tmp_path, argoverse):
     pytest.importorskip("fastapi")
     pytest.importorskip("httpx")
     from fastapi.testclient import TestClient
@@ -93,12 +95,23 @@ def test_label_endpoint_rejects_old_overlay_and_frame_requests(tmp_path):
     from threedviz.web.server import create_app
     from threedviz.web.service import SessionManager
 
+    manifest_classes = tuple((f"class {identifier}", (10, 20, 200)) for identifier in range(21))
+
     class SegmentationFixture(DemoLoader):
         def __init__(self):
             super().__init__()
-            self._metadata = replace(self.metadata, capabilities=self.metadata.capabilities | {Capability.LIDAR_SEGMENTATION})
+            self._metadata = replace(
+                self.metadata, dataset_id="argoverse:av2-sensor" if argoverse else "demo",
+                capabilities=self.metadata.capabilities | {Capability.LIDAR_SEGMENTATION},
+            )
+
+        @property
+        def lidarseg_classes(self):
+            return manifest_classes if argoverse else EVALUATION_CLASSES
 
         def _lidar_scan_token(self, frame_id):
+            if argoverse:
+                return f"argoverse:log:{self._frames[frame_id].timestamp_us * 1000}"
             return f"scan-{frame_id}"
 
         def _load_lidarseg_ground_truth(self, frame):
@@ -132,7 +145,7 @@ def test_label_endpoint_rejects_old_overlay_and_frame_requests(tmp_path):
                 "revision": state["revision"], "generation": state["segmentation"]["generation"], **extra,
             })
 
-        state = run_job(op="connect", dataset="demo")
+        state = run_job(op="connect", dataset="argoverse" if argoverse else "demo")
         revision = state["revision"]
         original_point_buffer = client.get(f"{base}/frame.bin", params={"revision": revision}).content
         ground_truth = run_job(op="segmentation", revision=revision, segmentation_mode="ground_truth")
@@ -140,14 +153,31 @@ def test_label_endpoint_rejects_old_overlay_and_frame_requests(tmp_path):
         assert len(eval_bytes) == 30_000 and set(eval_bytes) == {4}
         assert set(labels(ground_truth, native="true").content) == {17}
 
-        folder = tmp_path / "lidarseg/val"
-        folder.mkdir(parents=True)
         scan = ground_truth["segmentation"]["scan_token"]
-        (folder / f"{scan}_lidarseg.bin").write_bytes(bytes([16]) * len(eval_bytes))
-        prediction = run_job(op="segmentation", revision=revision, segmentation_mode="prediction", segmentation_path=str(tmp_path))
+        if argoverse:
+            assert ground_truth["segmentation"]["formats"] == ["argoverse"]
+            assert ground_truth["segmentation"]["classes"][4]["name"] == "class 4"
+            prediction_path = tmp_path / "predictions.json"
+            (tmp_path / "labels.bin").write_bytes(bytes([20]) * len(eval_bytes))
+            prediction_path.write_text(json.dumps({
+                "format": "argoverse_lidarseg", "schema_version": 1, "point_order": "original_lidar_scan",
+                "classes": [{"id": i, "name": name, "color": color}
+                            for i, (name, color) in enumerate(manifest_classes)],
+                "frames": {scan: "labels.bin"},
+            }))
+        else:
+            folder = tmp_path / "lidarseg/val"
+            folder.mkdir(parents=True)
+            (folder / f"{scan}_lidarseg.bin").write_bytes(bytes([16]) * len(eval_bytes))
+            prediction_path = tmp_path
+        prediction = run_job(op="segmentation", revision=revision, segmentation_mode="prediction",
+                             segmentation_path=str(prediction_path))
         assert prediction["revision"] == revision
         assert labels(ground_truth).status_code == 409
-        assert set(labels(prediction).content) == {16}
+        if argoverse:
+            assert prediction["segmentation"]["format"] == "argoverse"
+            assert prediction["segmentation"]["classes"][20]["count"] == len(eval_bytes)
+        assert set(labels(prediction).content) == ({20} if argoverse else {16})
         assert client.get(f"{base}/frame.bin", params={"revision": revision}).content == original_point_buffer
 
         next_frame = run_job(op="select", frame_index=1)

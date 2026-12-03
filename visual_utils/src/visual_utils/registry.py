@@ -22,7 +22,13 @@ def _waymo(config):
     return WaymoLoader(config)
 
 
+def _argoverse(config):
+    from .argoverse.loader import ArgoverseLoader
+    return ArgoverseLoader(config)
+
+
 _REGISTRY: dict[str, Callable[[DatasetConfig], DatasetLoader]] = {
+    "argoverse": _argoverse,
     "nuscenes": _nuscenes,
     "waymo": _waymo,
 }

@@ -8,6 +8,10 @@ import type { ClassStyle } from './viewer';
 import type { Bootstrap, FrameJob, FramePacket, ReviewJob, Scheme, SegmentationMode, Vec3, ViewerState } from './types';
 
 const brandLogo = new URL('./assets/3dviz-logo.png', import.meta.url).href;
+const datasetNames = new Map([
+  ['demo', 'Synthetic demo'], ['nuscenes', 'nuScenes'], ['waymo', 'Waymo'], ['argoverse', 'Argoverse 2'],
+]);
+const datasetOption = (value: string) => ({value, text: datasetNames.get(value) ?? value});
 const icon = (name: string, size = 18) => {
   const paths: Record<string, string> = {
     cube: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>',
@@ -138,7 +142,7 @@ const review = wireReviewControls({
   },
   setClassVisibility: hidden => {
     hiddenSemanticClasses = hidden;
-    viewer?.setSemanticClasses(state?.segmentation?.classes ?? [], hidden);
+    viewer?.setSemanticClasses(semanticLabels ? state?.segmentation?.classes ?? [] : [], hidden);
   },
   error,
 });
@@ -260,7 +264,7 @@ function renderClasses() {
 }
 function renderState() {
   if (!state) return;
-  option(dataset, info!.datasets.map(value => ({value, text: value === 'demo' ? 'Synthetic demo' : value === 'nuscenes' ? 'nuScenes' : value === 'waymo' ? 'Waymo' : value})), state.dataset.name);
+  option(dataset, info!.datasets.map(datasetOption), state.dataset.name);
   root.value = state.dataset.root; version.value = state.dataset.version;
   option(split, state.metadata.splits.map(value => ({value, text:value})), state.split);
   option(scene, state.scenes.map(s => ({value:s.id, text:s.name || s.id})), state.scene_id);
@@ -302,7 +306,7 @@ function renderState() {
 async function readSegmentation(id: string, next: ViewerState, nextPacket: FramePacket | null) {
   if (!nextPacket || next.segmentation?.status !== 'ready') return {labels: null, failure: ''};
   try {
-    const labels = await fetchSegmentation(id, next.revision, next.segmentation.generation, nextPacket.header.count);
+    const labels = await fetchSegmentation(id, next.revision, next.segmentation.generation, nextPacket.header.count, next.segmentation.classes);
     return {labels, failure: ''};
   } catch (issue) {
     return {labels: null, failure: issue instanceof Error ? issue.message : String(issue)};
@@ -473,7 +477,7 @@ dataset.addEventListener('change', () => {
     version.value = dataset.value === info?.initial.dataset ? info.initial.version : '';
     revealSources(); syncDisabled(); root.focus();
     el('source-hint').hidden = false;
-    el('source-hint').textContent = `Enter your ${dataset.value === 'nuscenes' ? 'nuScenes' : dataset.value} dataset root, then load the dataset.`;
+    el('source-hint').textContent = `Enter your ${datasetOption(dataset.value).text} dataset root, then load the dataset.`;
   }
 });
 split.addEventListener('change', () => void execute({op:'select',split:split.value,...desiredDisplay()}));
@@ -577,7 +581,7 @@ async function start() {
     review.renderDetection(); review.renderSegmentation(); updateBoxStyle();
     info = await bootstrap();
     review.setDetectionDefaults(info.prediction_formats, info.initial.prediction_path, info.initial.prediction_format);
-    option(dataset,info.datasets.map(value=>({value,text:value==='demo'?'Synthetic demo':value==='nuscenes'?'nuScenes':value==='waymo'?'Waymo':value})),info.initial.dataset);
+    option(dataset, info.datasets.map(datasetOption), info.initial.dataset);
     root.value=info.initial.root||''; version.value=info.initial.version||'';
     viewer=new Viewer(el('viewport'),info.palettes); viewer.onCameraChange=queueCameraRefresh; viewer.onCameraSelect=openCameraImages;
     session=(await createSession()).id; syncDisabled(); el('sidebar').classList.remove('is-loading'); setStatus('Ready to load a dataset.');

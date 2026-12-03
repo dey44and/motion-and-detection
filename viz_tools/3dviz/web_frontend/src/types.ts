@@ -1,7 +1,7 @@
 export type Vec3 = [number, number, number];
 export type Scheme = 'gray' | 'viridis' | 'rgb' | 'concerto' | 'semantic';
 export type SegmentationMode = 'off' | 'ground_truth' | 'prediction';
-export type SegmentationFormat = 'auto' | 'official' | 'sonata';
+export type SegmentationFormat = 'auto' | 'official' | 'sonata' | 'argoverse';
 export type NmsMode = 'off' | 'class' | 'agnostic' | 'groups';
 export interface DetectionFilters {
   score_threshold: number;
@@ -34,6 +34,7 @@ export interface SegmentationState {
   message: string;
   path: string | null;
   format: string;
+  formats?: Exclude<SegmentationFormat, 'auto'>[];
   scan_token: string | null;
   classes: SemanticClass[];
   generation: number;

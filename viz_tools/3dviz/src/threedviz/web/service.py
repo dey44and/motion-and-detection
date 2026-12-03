@@ -90,10 +90,13 @@ class _Segmentation:
         return replace(self, result=result)
 
     def public(self, metadata):
+        from .segmentation import segmentation_formats
+
         state = self.result.public()
         return {
             **state, "message": state["reason"] or "",
             "available": Capability.LIDAR_SEGMENTATION in metadata.capabilities,
+            "formats": list(segmentation_formats(metadata.dataset_id)),
             "mode": self.mode, "path": None if self.run is None else str(self.run.path),
             "format": "auto" if self.run is None else self.run.format, "generation": self.generation,
             "run": None if self.run is None else self.run.public(),
@@ -558,7 +561,7 @@ class BrowserSession:
             self._stage(job_id, "Opening LiDAR segmentation export")
             run = None if not path else load_prediction_run(
                 path, release=loader.metadata.release or loader.config.release,
-                format=values.get("segmentation_format", "auto"),
+                format=values.get("segmentation_format", "auto"), dataset_id=loader.metadata.dataset_id,
             )
             segmentation = replace(segmentation, run=run)
         self._stage(job_id, "Reading LiDAR labels")

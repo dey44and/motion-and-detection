@@ -1,7 +1,7 @@
 # 🧩 visual-utils
 
 Load a dataset once and use it in the `3dviz` browser workspace or in Python.
-`visual_utils` translates nuScenes, Waymo, or your own storage into shared
+`visual_utils` translates Argoverse 2, nuScenes, Waymo, or your own storage into shared
 records for point clouds and camera observations, with explicit calibration,
 coordinate references, and timing.
 
@@ -61,6 +61,7 @@ layout that match your data:
 
 | Provider | Storage formats | Named sources | Provider options |
 | --- | --- | --- | --- |
+| `argoverse` | `auto`, `native`, `feather` | `lidarseg` (optional label manifest) | Argoverse 2 Sensor layout. Install `visual-utils[argoverse]` for Feather support. |
 | `nuscenes` | `auto`, `native` | `native` | `metadata_cache` (boolean). Select `v1.0-mini`, `v1.0-trainval`, or `v1.0-test` with `release`. |
 | `waymo` | `auto`, `native`, `openpcdet` | `native`, `processed` | `processed_tag`, `additional_classes`. Release may be omitted or set to `1.4.2` / `v1.4.2`. |
 

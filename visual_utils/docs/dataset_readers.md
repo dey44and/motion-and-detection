@@ -6,10 +6,30 @@ and Waymo readers are also public. This guide describes their storage layouts,
 geometry, and processing assumptions.
 
 **[Package overview](../README.md)** ·
+**[Argoverse 2](#argoverse-2)** ·
 **[nuScenes](#nuscenes)** ·
 **[Waymo](#waymo)** ·
 **[Dataset interface](loader_contract.md)** ·
 **[Custom dataset tutorial](custom_datasets.md)**
+
+<a id="argoverse-2"></a>
+## Read Argoverse 2 Sensor
+
+Install the optional Feather dependency with `pip install -e './visual_utils[argoverse]'`.
+Choose `argoverse` and point the loader at the directory containing `sensor/`,
+the `sensor/` directory, or one extracted `train`, `val`, or `test` split.
+The provider uses the AV2 Sensor layout with `sensors/lidar/`,
+`sensors/cameras/`, and Feather tables for poses, calibration, and annotations.
+Scene IDs are log IDs. Frame IDs use `argoverse:<log_id>:<timestamp_ns>`.
+
+Point clouds and cuboids use the sweep's ego-vehicle reference coordinates.
+Camera observations retain their own exposure timestamps and calibrated poses.
+Optional point RGB is derived from the compatible camera exposures and includes
+a per-point coverage mask. The point order follows the native LiDAR file.
+[AV2 Sensor data format](https://argoverse.github.io/user-guide/datasets/sensor.html)
+
+The Sensor release provides cuboid labels. To display pointwise semantic labels,
+supply a [row-aligned segmentation manifest](../../viz_tools/3dviz/README.md#argoverse-2-sensor).
 
 <a id="nuscenes"></a>
 ## 🚗 Read nuScenes

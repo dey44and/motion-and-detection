@@ -46,7 +46,7 @@ def available_prediction_formats() -> tuple[str, ...]:
 def open_predictions(path, format: str = "auto", *, cache_dir=None, progress=None, cancelled=None) -> PredictionSource:
     """Open a registered source; the caller owns and must close the result.
 
-    Automatic detection recognizes the built-in JSON/pickle suffixes only.
+    Automatic detection recognizes the built-in JSON, pickle and Feather suffixes.
     Custom formats use an explicit registered name, regardless of suffix.
     """
     if not isinstance(format, str):
@@ -54,9 +54,11 @@ def open_predictions(path, format: str = "auto", *, cache_dir=None, progress=Non
     format = format.strip().lower()
     path = Path(path).expanduser()
     if format == "auto":
-        format = {".json": "nuscenes_json", ".pkl": "pcdet_pickle", ".pickle": "pcdet_pickle"}.get(path.suffix.lower())
+        format = {
+            ".json": "nuscenes_json", ".pkl": "pcdet_pickle", ".pickle": "pcdet_pickle", ".feather": "argoverse_feather",
+        }.get(path.suffix.lower())
         if format is None:
-            raise PredictionError("Cannot infer prediction format. Select nuscenes_json or pcdet_pickle explicitly.")
+            raise PredictionError("Cannot infer prediction format. Select a registered format explicitly.")
     format = _ALIASES.get(format, format)
     try:
         opener = _REGISTRY[format]
