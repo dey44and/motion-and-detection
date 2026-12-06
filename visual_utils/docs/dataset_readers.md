@@ -31,6 +31,31 @@ a per-point coverage mask. The point order follows the native LiDAR file.
 The Sensor release provides cuboid labels. To display pointwise semantic labels,
 supply a [row-aligned segmentation manifest](../../viz_tools/3dviz/README.md#argoverse-2-sensor).
 
+<a id="cache-argoverse-metadata"></a>
+### Cache Argoverse 2 metadata
+
+The Argoverse 2 loader uses a local SQLite cache for log discovery by default.
+It builds each log's sensor file timeline when that log is first opened and
+reuses the index on subsequent connections. Changes to source directories
+invalidate their cached entries. If the cache is unavailable, the loader
+enumerates the source directories directly.
+
+LiDAR sweeps, camera images, calibration, poses, annotations, and segmentation
+labels continue to come from dataset files.
+
+The cache lives at `$XDG_CACHE_HOME/visual-utils/argoverse` or
+`~/.cache/visual-utils/argoverse` when `XDG_CACHE_HOME` is unset. To enumerate
+the dataset directly, save a configuration with `metadata_cache` set to `false`.
+
+```json
+{
+  "root": "/datasets/av2/sensor",
+  "options": {"metadata_cache": false}
+}
+```
+
+Open it with `3dviz --dataset argoverse --dataset-config FILE --split val`.
+
 <a id="nuscenes"></a>
 ## 🚗 Read nuScenes
 
@@ -102,8 +127,8 @@ releases.
 
 Sensor data and LiDAR segmentation label files are read from the dataset when
 requested. No extra extraction or dataset-directory writes are required.
-Use the existing `--dataset-config` argument in either viewer to override the
-default. A mini configuration that enables the cache is:
+Use `3dviz --dataset-config FILE` to override the default. This example enables
+the cache for mini.
 
 ```json
 {

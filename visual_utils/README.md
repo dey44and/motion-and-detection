@@ -61,14 +61,17 @@ layout that match your data:
 
 | Provider | Storage formats | Named sources | Provider options |
 | --- | --- | --- | --- |
-| `argoverse` | `auto`, `native`, `feather` | `lidarseg` (optional label manifest) | Argoverse 2 Sensor layout. Install `visual-utils[argoverse]` for Feather support. |
+| `argoverse` | `auto`, `native`, `feather` | `lidarseg` (optional label manifest) | `metadata_cache` (boolean). Install `visual-utils[argoverse]` for Feather support. |
 | `nuscenes` | `auto`, `native` | `native` | `metadata_cache` (boolean). Select `v1.0-mini`, `v1.0-trainval`, or `v1.0-test` with `release`. |
 | `waymo` | `auto`, `native`, `openpcdet` | `native`, `processed` | `processed_tag`, `additional_classes`. Release may be omitted or set to `1.4.2` / `v1.4.2`. |
 
-nuScenes trainval and test releases reuse a local SQLite metadata index by
-default. Set `metadata_cache` to `true` in the dataset configuration's `options`
-object to enable it for mini. See how the first build and later lookups work in the
-[native reader guide](docs/dataset_readers.md#cache-nuscenes-metadata).
+Argoverse 2 uses a local SQLite cache for log discovery and sensor timelines by
+default. Set `metadata_cache` to `false` in the dataset configuration's `options`
+object to enumerate the dataset directly. [Argoverse 2 cache guide](docs/dataset_readers.md#cache-argoverse-metadata)
+
+nuScenes trainval and test releases also use a local SQLite metadata index by
+default. Set `metadata_cache` to `true` to enable it for mini.
+[nuScenes cache guide](docs/dataset_readers.md#cache-nuscenes-metadata)
 
 Waymo can discover native and processed directories automatically. When they
 live separately, provide both paths through `source_paths`. The

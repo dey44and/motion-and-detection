@@ -66,6 +66,12 @@ python -m pip install -e './visual_utils[argoverse]' -e './viz_tools/3dviz'
 3dviz --dataset argoverse --root /datasets/av2/sensor --split val
 ```
 
+Argoverse 2 connects with a local SQLite cache by default. It reuses log and
+sensor file indexes, while LiDAR and camera payloads load from the dataset when
+requested. Set `options.metadata_cache` to `false` in a `--dataset-config` JSON
+file to enumerate the dataset directly.
+[Argoverse 2 cache location and configuration](../../visual_utils/docs/dataset_readers.md#cache-argoverse-metadata)
+
 Select **Camera RGB** to color compatible LiDAR points and open the calibrated
 camera previews for images and overlays. The **Detection** tab shows native
 cuboids. Attach an AV2 detection `.feather` export in **Sources** or with

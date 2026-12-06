@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+import os
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +24,7 @@ from ..nuscenes.projection import CameraObservation as ColoringCamera, project_c
 from ..projection import PinholeProjection
 from .annotations import ARGO2_CLASSES, AnnotationReader, quaternion_rotation
 from .identifiers import frame_id as argoverse_frame_id, parse_frame_id
+from .metadata import MetadataCache, directory_identity
 
 
 _SOURCE = "argoverse:sensor:ego"
@@ -42,6 +45,9 @@ _MAX_CAMERA_DELTA_US = 25_000
 _MAX_CAMERA_DELTA_NS = _MAX_CAMERA_DELTA_US * 1000
 _POINT_COLUMNS = ("x", "y", "z", "intensity", "laser_number", "offset_ns")
 _POSE_COLUMNS = ("qw", "qx", "qy", "qz", "tx_m", "ty_m", "tz_m")
+_CAMERA_NAMES = tuple(sensor for sensor, _, _ in _CAMERAS)
+_LIDAR_SUFFIXES = {".feather"}
+_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 
 
 @dataclass(frozen=True)
@@ -55,6 +61,7 @@ class _Log:
 class _Files:
     timestamps: tuple[int, ...]
     paths: dict[int, Path]
+    cacheable: bool = True
 
     def nearest(self, timestamp: int) -> int | None:
         index = bisect_left(self.timestamps, timestamp)
@@ -77,13 +84,10 @@ class _CameraCalibration:
 
 
 class _LogData:
-    def __init__(self, log: _Log):
+    def __init__(self, log: _Log, files: dict[str, _Files]):
         self.log = log
-        self.lidar = _timed_files(log.directory / "sensors" / "lidar", {".feather"})
-        self.cameras = {
-            sensor: _timed_files(log.directory / "sensors" / "cameras" / sensor, {".jpg", ".jpeg", ".png"})
-            for sensor in log.camera_ids
-        }
+        self.lidar = files["lidar"]
+        self.cameras = {sensor: files[sensor] for sensor in log.camera_ids}
         self.frames: dict[Modality, dict[int, FrameInfo]] = {mode: {} for mode in Modality}
         self.poses: dict[int, np.ndarray] | None = None
         self.calibrations: dict[str, _CameraCalibration] | None = None
@@ -103,40 +107,119 @@ class _LogData:
 
 def _timed_files(directory: Path, extensions: set[str]) -> _Files:
     paths = {}
-    for item in directory.iterdir():
-        if item.suffix.lower() not in extensions or not item.is_file():
-            continue
-        try:
-            timestamp = int(item.stem)
-        except ValueError as error:
-            raise DatasetValidationError(f"Invalid AV2 sensor timestamp in {item}.") from error
-        if timestamp < 0 or timestamp in paths:
-            raise DatasetValidationError(f"Invalid or duplicate AV2 sensor timestamp in {item}.")
-        paths[timestamp] = item
+    cacheable = True
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            item = Path(entry.name)
+            if item.suffix.lower() not in extensions:
+                continue
+            # A symlink's target can change without altering this directory.
+            if entry.is_symlink():
+                cacheable = False
+            if not entry.is_file():
+                continue
+            path = directory / item
+            try:
+                timestamp = int(item.stem)
+            except ValueError as error:
+                raise DatasetValidationError(f"Invalid AV2 sensor timestamp in {path}.") from error
+            if timestamp < 0 or timestamp in paths:
+                raise DatasetValidationError(f"Invalid or duplicate AV2 sensor timestamp in {path}.")
+            paths[timestamp] = path
+    return _Files(tuple(sorted(paths)), paths, cacheable)
+
+
+def _cached_files(directory, extensions, records):
+    paths = {}
+    for timestamp, name in records:
+        item = Path(name)
+        if (type(timestamp) is not int or timestamp < 0 or timestamp in paths or item.name != name
+                or item.suffix.lower() not in extensions or int(item.stem) != timestamp):
+            raise ValueError("Invalid cached AV2 filename.")
+        paths[timestamp] = directory / item
     return _Files(tuple(sorted(paths)), paths)
 
 
-def _logs(root: Path) -> dict[str, _Log]:
+def _catalog_entry(directory, previous):
+    lidar = directory_identity(directory / "sensors" / "lidar")
+    if lidar is None:
+        return [None, None, []]
+    camera_dir = directory / "sensors" / "cameras"
+    cameras = directory_identity(camera_dir)
+    if cameras is None:
+        return [lidar, None, []]
+    if (isinstance(previous, list) and len(previous) == 3 and previous[:2] == [lidar, cameras]
+            and isinstance(previous[2], list)
+            and previous[2] == [sensor for sensor in _CAMERA_NAMES if sensor in previous[2]]):
+        return previous
+    present = set()
+    with os.scandir(camera_dir) as entries:
+        for entry in entries:
+            if entry.name in _CAMERA_NAMES:
+                if entry.is_symlink():
+                    # Check symlink targets on each future discovery.
+                    cameras = None
+                if entry.is_dir():
+                    present.add(entry.name)
+    return [lidar, cameras, [sensor for sensor in _CAMERA_NAMES if sensor in present]]
+
+
+def _catalog_paths(splits, cached):
+    if cached is not None:
+        paths = {}
+        for key in cached:
+            split, _, name = key.partition("/")
+            if split not in splits or name in {"", ".", ".."} or Path(name).name != name:
+                break
+            paths[key] = (split, splits[split] / name)
+        else:
+            return paths
+    paths = {}
+    for split, directory in splits.items():
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False) or entry.is_symlink():
+                    paths[f"{split}/{entry.name}"] = (split, Path(entry.path))
+    return paths
+
+
+def _catalog_signature(splits):
+    return [[split, str(directory), directory_identity(directory)] for split, directory in splits.items()]
+
+
+def _logs(root: Path, cache: MetadataCache | None) -> dict[str, _Log]:
     if (root / "sensor").is_dir():
-        root = root / "sensor"
+        root = (root / "sensor").resolve()
     if (root / "sensors" / "lidar").is_dir():
         split = root.parent.name if root.parent.name in _SPLITS else "all"
-        candidates = ((split, root),)
+        lidar, _, camera_ids = _catalog_entry(root, None)
+        return {root.name: _Log(root, split, tuple(camera_ids))} if lidar is not None else {}
+    splits = {split: root / split for split in _SPLITS if (root / split).is_dir()}
+    if not splits:
+        splits = {root.name if root.name in _SPLITS else "all": root}
+    signature = _catalog_signature(splits) if cache is not None else None
+    cached = cache.load("catalog", root, signature) if cache is not None else None
+    candidates = _catalog_paths(splits, cached)
+    previous = cached or {}
+
+    def inspect(key):
+        return key, _catalog_entry(candidates[key][1], previous.get(key))
+
+    if len(candidates) < 2:
+        records = dict(map(inspect, candidates))
     else:
-        splits = tuple((split, root / split) for split in _SPLITS if (root / split).is_dir())
-        if not splits:
-            splits = ((root.name if root.name in _SPLITS else "all", root),)
-        candidates = ((split, path) for split, directory in splits for path in directory.iterdir())
+        with ThreadPoolExecutor(max_workers=min(16, len(candidates))) as workers:
+            records = dict(workers.map(inspect, candidates))
     logs = {}
-    for split, directory in candidates:
-        if not (directory / "sensors" / "lidar").is_dir():
+    for key, (lidar, _, camera_ids) in records.items():
+        if lidar is None:
             continue
+        split, directory = candidates[key]
         if directory.name in logs:
             raise DatasetConfigurationError(f"Duplicate AV2 log {directory.name!r}.")
-        camera_dir = directory / "sensors" / "cameras"
-        present = {path.name for path in camera_dir.iterdir() if path.is_dir()} if camera_dir.is_dir() else set()
-        camera_ids = tuple(sensor for sensor, _, _ in _CAMERAS if sensor in present)
-        logs[directory.name] = _Log(directory, split, camera_ids)
+        logs[directory.name] = _Log(directory, split, tuple(camera_ids))
+    if cache is not None and records != cached and signature == _catalog_signature(splits):
+        cache.save("catalog", root, signature, records)
     return dict(sorted(logs.items()))
 
 
@@ -197,7 +280,11 @@ class ArgoverseLoader(DatasetLoader):
             raise DatasetConfigurationError(
                 "Argoverse 2 requires pyarrow. Install visual-utils with the argoverse extra."
             ) from error
-        self._logs = _logs(config.root)
+        metadata_cache = config.options.get("metadata_cache", True)
+        if type(metadata_cache) is not bool:
+            raise DatasetConfigurationError("Argoverse metadata_cache must be a boolean.")
+        self._cache = MetadataCache() if metadata_cache else None
+        self._logs = _logs(config.root, self._cache)
         if not self._logs:
             raise DatasetConfigurationError(f"No native AV2 sensor logs under {config.root}.")
         self._loaded: OrderedDict[str, _LogData] = OrderedDict()
@@ -234,12 +321,39 @@ class ArgoverseLoader(DatasetLoader):
     def lidarseg_classes(self):
         return () if self._lidarseg is None else self._lidarseg.classes
 
+    def _log_files(self, log):
+        sensors = log.directory / "sensors"
+        directories = {"lidar": (sensors / "lidar", _LIDAR_SUFFIXES)}
+        directories.update({sensor: (sensors / "cameras" / sensor, _IMAGE_SUFFIXES) for sensor in log.camera_ids})
+        if self._cache is None:
+            return {sensor: _timed_files(path, suffixes) for sensor, (path, suffixes) in directories.items()}
+
+        def snapshot():
+            return [[sensor, directory_identity(path)] for sensor, (path, _) in directories.items()]
+
+        source = log.directory.resolve()
+        signature = snapshot()
+        cached = self._cache.load("log", source, signature)
+        if cached is not None and cached.keys() == directories.keys():
+            try:
+                return {sensor: _cached_files(path, suffixes, cached[sensor])
+                        for sensor, (path, suffixes) in directories.items()}
+            except (TypeError, ValueError):
+                pass
+        files = {sensor: _timed_files(path, suffixes) for sensor, (path, suffixes) in directories.items()}
+        if all(item.cacheable for item in files.values()) and signature == snapshot():
+            self._cache.save("log", source, signature, {
+                sensor: [[timestamp, item.paths[timestamp].name] for timestamp in item.timestamps]
+                for sensor, item in files.items()
+            })
+        return files
+
     def _index(self, scene_id):
         log = self._logs.get(scene_id)
         if log is None:
             raise UnknownIdentifierError(f"Unknown Argoverse log {scene_id!r}.")
         if scene_id not in self._loaded:
-            self._loaded[scene_id] = _LogData(log)
+            self._loaded[scene_id] = _LogData(log, self._log_files(log))
             if len(self._loaded) > 3:
                 self._loaded.popitem(last=False)
         self._loaded.move_to_end(scene_id)
